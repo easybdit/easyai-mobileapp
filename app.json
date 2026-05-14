@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "EasyAI",
+    "slug": "easy-ai",
+    "scheme": "easyai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "bd.murad.easyai"
+    },
+    "android": {
+      "package": "bd.murad.easyai"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "beda6225-b389-43f6-b89f-35c2d6f29e46"
+      }
+    },
+    "owner": "easy-it"
+  }
+}

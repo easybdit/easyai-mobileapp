@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+dist/
+web-build/
+.env
+android/
+ios/
+.eas/
+*.jks
+*.p12
+yarn.lock
+.DS_Store
+Thumbs.db
