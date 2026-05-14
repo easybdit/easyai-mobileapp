@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "EasyAI",
-    "slug": "easy-ai",
+    "slug": "easyai-mobile",
     "scheme": "easyai",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -11,7 +11,10 @@
       "bundleIdentifier": "bd.murad.easyai"
     },
     "android": {
-      "package": "bd.murad.easyai"
+      "package": "bd.murad.easyai",
+      "adaptiveIcon": {
+        "backgroundColor": "#0f172a"
+      }
     },
     "plugins": [
       "expo-router",
@@ -23,9 +26,8 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "beda6225-b389-43f6-b89f-35c2d6f29e46"
+        "projectId": "5eeef196-1d8c-41ef-899d-1a5208fc7c16"
       }
-    },
-    "owner": "easy-it"
+    }
   }
 }

@@ -1,12 +1,7 @@
 /**
  * hooks/useMessages.js
- * Custom hook for chat messages.
- *
- * Features:
- * - Fetches message history on mount
- * - Polls /messages/status every 3s while waiting for AI response
- * - send() dispatches message job → starts polling
- * - Returns: messages, sending, waitingForAI, send(), refresh()
+ * Messages with polling + 3 minute timeout.
+ * Optimistic UI for instant user message display.
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import api from "../lib/api";
@@ -16,50 +11,66 @@ export default function useMessages(projectId, chatId) {
   const [messages,     setMessages]     = useState([]);
   const [sending,      setSending]      = useState(false);
   const [waitingForAI, setWaitingForAI] = useState(false);
+  const [streamText,   setStreamText]   = useState("");
   const [error,        setError]        = useState(null);
-  const pollRef = useRef(null);
+  const pollRef    = useRef(null);
+  const attemptsRef = useRef(0);
 
   const base = `/projects/${projectId}/chats/${chatId}`;
 
-  // Fetch full message history
   const fetchMessages = useCallback(async () => {
     try {
       const res = await api.get(`${base}/messages`);
       setMessages(res.data.data || []);
+      setError(null);
     } catch (e) {
       setError("Failed to load messages");
     }
   }, [base]);
-
-  // Poll for AI response after sending
-  const startPolling = useCallback(() => {
-    if (pollRef.current) return;
-    pollRef.current = setInterval(async () => {
-      try {
-        const res = await api.get(`${base}/messages/status`);
-        if (res.data.has_response) {
-          stopPolling();
-          setWaitingForAI(false);
-          await fetchMessages();
-        }
-      } catch {}
-    }, config.POLL_INTERVAL);
-  }, [base, fetchMessages]);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
+    attemptsRef.current = 0;
   }, []);
 
-  // Send a user message
+  const startPolling = useCallback(() => {
+    if (pollRef.current) return;
+    attemptsRef.current = 0;
+
+    pollRef.current = setInterval(async () => {
+      attemptsRef.current += 1;
+
+      // 3 minute timeout (60 attempts × 3s)
+      if (attemptsRef.current > 60) {
+        stopPolling();
+        setWaitingForAI(false);
+        setStreamText("");
+        setError("AI took too long. Please retry your message.");
+        return;
+      }
+
+      try {
+        const res = await api.get(`${base}/messages/status`);
+        if (res.data.has_response) {
+          stopPolling();
+          setWaitingForAI(false);
+          setStreamText("");
+          await fetchMessages();
+        }
+      } catch {}
+    }, config.POLL_INTERVAL);
+  }, [base, fetchMessages, stopPolling]);
+
   const send = useCallback(async (content) => {
     if (!content.trim() || sending) return;
     setSending(true);
     setError(null);
+    setStreamText("");
 
-    // Optimistic UI: add user message immediately
+    // Optimistic UI
     const tempMsg = {
       id:         `temp-${Date.now()}`,
       role:       "user",
@@ -77,18 +88,31 @@ export default function useMessages(projectId, chatId) {
     } catch (e) {
       setSending(false);
       setMessages((prev) => prev.filter((m) => m.id !== tempMsg.id));
-      setError(
-        e.response?.status === 402
-          ? "Token quota exceeded. Please upgrade your plan."
-          : "Failed to send message."
-      );
+      if (e.response?.status === 402) {
+        setError("Token quota exceeded. Please upgrade your plan.");
+      } else {
+        setError("Failed to send message. Please try again.");
+      }
     }
   }, [base, sending, startPolling]);
+
+  const refresh = useCallback(async () => {
+    setError(null);
+    await fetchMessages();
+  }, [fetchMessages]);
 
   useEffect(() => {
     fetchMessages();
     return () => stopPolling();
   }, [chatId]);
 
-  return { messages, sending, waitingForAI, error, send, refresh: fetchMessages };
+  return {
+    messages,
+    sending,
+    waitingForAI,
+    streamText,
+    error,
+    send,
+    refresh,
+  };
 }

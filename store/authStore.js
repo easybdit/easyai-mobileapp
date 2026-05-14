@@ -1,3 +1,7 @@
+/**
+ * store/authStore.js
+ * Global auth state using Zustand.
+ */
 import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
 import config from "../constants/config";
@@ -27,7 +31,6 @@ const useAuthStore = create((set, get) => ({
   login: async (email, password) => {
     const res = await api.post("/auth/login", { email, password });
     const { token, user } = res.data.data;
-    // Save to SecureStore FIRST, then update state
     await SecureStore.setItemAsync(config.TOKEN_KEY, token);
     await SecureStore.setItemAsync(config.USER_KEY, JSON.stringify(user));
     set({ token, user });
@@ -53,7 +56,6 @@ const useAuthStore = create((set, get) => ({
   },
 
   fetchTenant: async () => {
-    // Wait for token to be available
     const token = await SecureStore.getItemAsync(config.TOKEN_KEY);
     if (!token) return;
     try {
@@ -66,7 +68,6 @@ const useAuthStore = create((set, get) => ({
         quota:  usageRes.data.data,
       });
     } catch (e) {
-      // Silently fail — not critical
       console.log("fetchTenant error:", e.message);
     }
   },
