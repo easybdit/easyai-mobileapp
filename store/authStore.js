@@ -1,7 +1,3 @@
-/**
- * store/authStore.js
- * Global auth state using Zustand.
- */
 import { create } from "zustand";
 import * as SecureStore from "expo-secure-store";
 import config from "../constants/config";
@@ -18,22 +14,40 @@ const useAuthStore = create((set, get) => ({
     try {
       const token   = await SecureStore.getItemAsync(config.TOKEN_KEY);
       const userRaw = await SecureStore.getItemAsync(config.USER_KEY);
+      console.log("[Auth] loadFromStorage token:", token ? "found" : "none");
       if (token && userRaw) {
         set({ token, user: JSON.parse(userRaw), isLoading: false });
       } else {
         set({ isLoading: false });
       }
-    } catch {
+    } catch (e) {
+      console.log("[Auth] loadFromStorage error:", e.message);
       set({ isLoading: false });
     }
   },
 
   login: async (email, password) => {
+    console.log("[Auth] login attempt:", email);
     const res = await api.post("/auth/login", { email, password });
-    const { token, user } = res.data.data;
-    await SecureStore.setItemAsync(config.TOKEN_KEY, token);
-    await SecureStore.setItemAsync(config.USER_KEY, JSON.stringify(user));
-    set({ token, user });
+    console.log("[Auth] login response status:", res.status);
+    console.log("[Auth] login response data:", JSON.stringify(res.data));
+
+    const data  = res.data?.data ?? res.data;
+    const token = data?.token;
+    const user  = data?.user;
+
+    if (!token) throw new Error("No token received");
+
+    try {
+      await SecureStore.setItemAsync(config.TOKEN_KEY, String(token));
+      await SecureStore.setItemAsync(config.USER_KEY, JSON.stringify(user));
+      console.log("[Auth] SecureStore save successful");
+    } catch (e) {
+      console.log("[Auth] SecureStore error:", e.message);
+    }
+
+    set({ token: String(token), user });
+    console.log("[Auth] State updated, login complete");
     return user;
   },
 
@@ -41,23 +55,43 @@ const useAuthStore = create((set, get) => ({
     const res = await api.post("/auth/register", {
       name, email, password, password_confirmation,
     });
-    const { token, user } = res.data.data;
-    await SecureStore.setItemAsync(config.TOKEN_KEY, token);
-    await SecureStore.setItemAsync(config.USER_KEY, JSON.stringify(user));
-    set({ token, user });
+    const data  = res.data?.data ?? res.data;
+    const token = data?.token;
+    const user  = data?.user;
+    if (!token) throw new Error("No token received");
+    try {
+      await SecureStore.setItemAsync(config.TOKEN_KEY, String(token));
+      await SecureStore.setItemAsync(config.USER_KEY, JSON.stringify(user));
+    } catch (e) {
+      console.log("[Auth] SecureStore error:", e.message);
+    }
+    set({ token: String(token), user });
     return user;
   },
 
   logout: async () => {
-    try { await api.post("/auth/logout"); } catch {}
-    await SecureStore.deleteItemAsync(config.TOKEN_KEY);
-    await SecureStore.deleteItemAsync(config.USER_KEY);
+    console.log("[Auth] logout");
+    // Clear state FIRST before API call
     set({ token: null, user: null, tenant: null, quota: null });
+    try {
+      await SecureStore.deleteItemAsync(config.TOKEN_KEY);
+      await SecureStore.deleteItemAsync(config.USER_KEY);
+    } catch {}
+    try { await api.post("/auth/logout"); } catch {}
   },
 
   fetchTenant: async () => {
-    const token = await SecureStore.getItemAsync(config.TOKEN_KEY);
-    if (!token) return;
+    // Always re-read token fresh from SecureStore
+    let token = null;
+    try {
+      token = await SecureStore.getItemAsync(config.TOKEN_KEY);
+    } catch {}
+
+    if (!token) {
+      console.log("[Auth] fetchTenant: no token, skipping");
+      return;
+    }
+
     try {
       const [tenantRes, usageRes] = await Promise.all([
         api.get("/tenant"),
@@ -67,8 +101,10 @@ const useAuthStore = create((set, get) => ({
         tenant: tenantRes.data.data,
         quota:  usageRes.data.data,
       });
+      console.log("[Auth] fetchTenant: success");
     } catch (e) {
-      console.log("fetchTenant error:", e.message);
+      // Never throw — just log silently
+      console.log("[Auth] fetchTenant error:", e.response?.status, e.message);
     }
   },
 

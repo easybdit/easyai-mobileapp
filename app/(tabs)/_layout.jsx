@@ -5,21 +5,26 @@ import useAuthStore from "../../store/authStore";
 
 export default function TabsLayout() {
   const fetchTenant = useAuthStore((s) => s.fetchTenant);
-  useEffect(() => { fetchTenant(); }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { fetchTenant(); }, 500);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        // Let Expo Router handle safe area automatically
         tabBarStyle: {
-          backgroundColor: "#0f172a",
+          backgroundColor: "#0a0f1e",
           borderTopColor: "#1e293b",
           borderTopWidth: 1,
-          height: 60,
-          paddingBottom: 8,
+          // Do NOT set fixed height — let safe area handle it
+          paddingBottom: 4,
           paddingTop: 6,
         },
-        tabBarActiveTintColor: "#6366f1",
+        tabBarActiveTintColor:   "#6366f1",
         tabBarInactiveTintColor: "#475569",
         tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
       }}
