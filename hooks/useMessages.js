@@ -1,9 +1,3 @@
-/**
- * hooks/useMessages.js
- * Real-time SSE using XMLHttpRequest — React Native compatible.
- * response.body.getReader() is NOT supported in React Native.
- * XHR onprogress fires as data arrives, enabling true streaming.
- */
 import { useState, useEffect, useRef, useCallback } from "react";
 import * as SecureStore from "expo-secure-store";
 import config from "../constants/config";
@@ -22,14 +16,17 @@ export default function useMessages(projectId, chatId) {
   const timerRef     = useRef(null);
   const streamingRef = useRef(false);
   const accRef       = useRef("");
-  const processedRef = useRef(0); // bytes processed so far
+  const processedRef = useRef(0);
+  const doneFiredRef = useRef(false);
 
   const base = `/projects/${projectId}/chats/${chatId}`;
 
   const fetchMessages = useCallback(async () => {
     try {
       const res = await api.get(`${base}/messages`);
-      setMessages(res.data.data || []);
+      const msgs = res.data.data || [];
+      console.log("[fetchMessages] got", msgs.length, "messages");
+      setMessages(msgs);
       setError(null);
     } catch {
       setError("Failed to load messages");
@@ -42,6 +39,7 @@ export default function useMessages(projectId, chatId) {
     if (timerRef.current){ clearInterval(timerRef.current); timerRef.current = null; }
     streamingRef.current = false;
     processedRef.current = 0;
+    doneFiredRef.current = false;
     accRef.current = "";
     setElapsed(0);
   }, []);
@@ -52,7 +50,6 @@ export default function useMessages(projectId, chatId) {
     timerRef.current = setInterval(() => setElapsed((p) => p + 1), 1000);
   }, []);
 
-  // Fallback polling
   const startPolling = useCallback(() => {
     if (pollRef.current) return;
     let attempts = 0;
@@ -77,20 +74,15 @@ export default function useMessages(projectId, chatId) {
     }, config.POLL_INTERVAL);
   }, [base, fetchMessages, stopAll]);
 
-  // Parse SSE chunk — handles partial data
   const parseChunk = useCallback((chunk) => {
     const lines = chunk.split("\n");
     for (const line of lines) {
       if (!line.startsWith("data: ")) continue;
       const raw = line.slice(6).trim();
       if (!raw) continue;
-
       if (raw === "[DONE]") return "DONE";
-
       try {
         const parsed = JSON.parse(raw);
-        // Web StreamController: {"token":"..."} or {"done":true}
-        // API StreamController: {"content":"..."}
         const token = parsed.token ?? parsed.content ?? "";
         if (token) {
           accRef.current += token;
@@ -102,17 +94,43 @@ export default function useMessages(projectId, chatId) {
     return null;
   }, []);
 
-  // SSE via XMLHttpRequest (React Native compatible)
+  // Fires exactly once per stream — guarded by doneFiredRef
+  // Uses 800ms delay so DB write completes before fetchMessages
+  const handleStreamDone = useCallback(() => {
+    if (doneFiredRef.current) return;
+    doneFiredRef.current = true;
+    console.log("[Messages] handleStreamDone fired");
+
+    // Stop intervals/timer but keep streamText visible during delay
+    if (xhrRef.current)  { try { xhrRef.current.abort(); } catch {} xhrRef.current = null; }
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    if (timerRef.current){ clearInterval(timerRef.current); timerRef.current = null; }
+    streamingRef.current = false;
+    processedRef.current = 0;
+    accRef.current = "";
+    setElapsed(0);
+
+    // Wait 800ms for Laravel to finish writing assistant message to DB
+    setTimeout(() => {
+      setWaitingForAI(false);
+      setStreamText("");
+      doneFiredRef.current = false;
+      fetchMessages();
+    }, 800);
+  }, [fetchMessages]);
+
   const startStreaming = useCallback(async () => {
     if (streamingRef.current) return;
     streamingRef.current = true;
     processedRef.current = 0;
+    doneFiredRef.current = false;
     accRef.current = "";
 
     const token = await SecureStore.getItemAsync(config.TOKEN_KEY);
     if (!token) { streamingRef.current = false; startPolling(); return; }
 
     const streamUrl = `${config.API_BASE}/projects/${projectId}/chats/${chatId}/stream`;
+    console.log("[Messages] starting SSE stream:", streamUrl);
 
     const xhr = new XMLHttpRequest();
     xhrRef.current = xhr;
@@ -122,54 +140,47 @@ export default function useMessages(projectId, chatId) {
     xhr.setRequestHeader("Accept", "text/event-stream");
     xhr.setRequestHeader("Cache-Control", "no-cache");
 
-    // onprogress fires every time new data arrives — this is the streaming magic
     xhr.onprogress = () => {
       const response = xhr.responseText;
-      // Only process NEW data since last progress event
       const newData = response.slice(processedRef.current);
       processedRef.current = response.length;
-
       if (!newData) return;
-
       const result = parseChunk(newData);
       if (result === "DONE") {
-        stopAll();
-        setWaitingForAI(false);
-        setStreamText("");
-        fetchMessages();
+        console.log("[Messages] SSE done:true received");
+        handleStreamDone();
       }
     };
 
     xhr.onload = () => {
-      // Process any remaining data
       const response = xhr.responseText;
       const remaining = response.slice(processedRef.current);
       if (remaining) parseChunk(remaining);
-      stopAll();
-      setWaitingForAI(false);
-      setStreamText("");
-      fetchMessages();
+      handleStreamDone(); // no-op if onprogress already fired
     };
 
     xhr.onerror = () => {
-      console.log("SSE XHR error → polling");
+      console.log("[Messages] SSE XHR error → polling");
       streamingRef.current = false;
       startPolling();
     };
 
     xhr.ontimeout = () => {
-      console.log("SSE timeout → polling");
+      console.log("[Messages] SSE timeout → polling");
       streamingRef.current = false;
       startPolling();
     };
 
-    xhr.timeout = 300000; // 5 min timeout
+    xhr.timeout = 300000;
     xhr.send();
-
-  }, [projectId, chatId, fetchMessages, startPolling, stopAll, parseChunk]);
+  }, [projectId, chatId, handleStreamDone, startPolling, parseChunk]);
 
   const send = useCallback(async (content) => {
     if (!content.trim() || sending) return;
+
+    // Clean any previous stream
+    stopAll();
+
     setSending(true);
     setError(null);
     setStreamText("");
@@ -183,6 +194,7 @@ export default function useMessages(projectId, chatId) {
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, tempMsg]);
+    console.log("[Messages] SEND called, content:", content);
 
     try {
       await api.post(`${base}/messages`, { content });
@@ -199,7 +211,7 @@ export default function useMessages(projectId, chatId) {
           : "Failed to send message. Please try again."
       );
     }
-  }, [base, sending, startStreaming, startTimer]);
+  }, [base, sending, startStreaming, startTimer, stopAll]);
 
   const refresh = useCallback(async () => {
     setError(null);

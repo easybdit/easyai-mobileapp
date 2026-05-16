@@ -6,6 +6,12 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0a0f1e"
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "bd.murad.easyai"
@@ -13,7 +19,8 @@
     "android": {
       "package": "bd.murad.easyai",
       "adaptiveIcon": {
-        "backgroundColor": "#0f172a"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0a0f1e"
       }
     },
     "plugins": [
